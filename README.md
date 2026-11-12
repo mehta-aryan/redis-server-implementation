@@ -1,5 +1,5 @@
 <div align="center">
-   
+
 # Redis Server Implementation in C++17
 
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white)
@@ -7,9 +7,9 @@
 ![Redis](https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white)
 ![Threads](https://img.shields.io/badge/Multi--Threaded-FF6B6B?style=for-the-badge)
 
-### A Production-Grade, Multi-Threaded Redis Server Built From Scratch
+### A Multi-Threaded Redis Server Built From Scratch
 
-**Demonstrates deep systems programming expertise through distributed systems implementation**
+**Systems programming and replication, implemented without any Redis libraries**
 
  [Features](#-core-capabilities) • [Architecture](#-system-architecture) • [Technical Details](#-performance-characteristics)
 
@@ -19,17 +19,17 @@
 
 ## 🎯 Project Overview
 
-This is a **fully-functional Redis server implementation** written in modern C++17, built entirely from scratch without using any Redis libraries. It implements the complete Redis Serialization Protocol (RESP), supports distributed master-replica replication with synchronous acknowledgment, and handles persistent storage through RDB files.
+This is a **working Redis server** written in modern C++17, built from scratch without using any Redis libraries. It speaks the Redis Serialization Protocol (RESP), supports master-replica replication with synchronous acknowledgment through `WAIT`, and loads persistent data from RDB files.
 
 ### Why This Project Matters
 
 As a **portfolio project for technical roles**, this demonstrates:
 
-- ✅ **Low-level systems programming** with raw POSIX sockets and manual memory management
-- ✅ **Distributed systems design** including replication, consensus, and consistency models
-- ✅ **Advanced concurrency** using thread-per-client model with fine-grained locking
-- ✅ **Protocol implementation** with custom streaming parser handling TCP fragmentation
-- ✅ **Production-ready code** with 90+ incremental stages, modular architecture, and comprehensive testing
+- ✅ **Low-level systems programming** with raw POSIX sockets and manual buffer handling
+- ✅ **Distributed systems fundamentals** including replication, offset tracking, and consistency trade-offs
+- ✅ **Concurrency** using a thread-per-client model with fine-grained locking
+- ✅ **Protocol implementation** with a custom streaming parser that handles TCP fragmentation
+- ✅ **Modular design** built through 90+ incremental stages, each verified by automated tests
 
 
 ---
@@ -49,6 +49,7 @@ As a **portfolio project for technical roles**, this demonstrates:
 
 **Lists** 
 - `RPUSH`, `LPUSH` for queue/stack operations
+- `LPOP` for removing elements
 - `LRANGE` with positive/negative indexing
 - `BLPOP` with timeout *(blocking I/O)*
 
@@ -68,12 +69,12 @@ As a **portfolio project for technical roles**, this demonstrates:
 **Geospatial**
 - `GEOADD` for coordinate storage
 - `GEOPOS` for position retrieval
-- Distance and radius calculations
+- `GEOSEARCH` plus distance calculations
 
 **Transactions**
 - `MULTI` / `EXEC` / `DISCARD`
 - Per-client command queuing
-- Atomic execution guarantees
+- Queued commands execute together on `EXEC`
 
 </td>
 </tr>
@@ -109,9 +110,9 @@ As a **portfolio project for technical roles**, this demonstrates:
 │                 ┌─────────────────────────────┐                 │
 │                 │   Shared Resources          │                 │
 │                 ├─────────────────────────────┤                 │
-│                 │ • kv_store (std::mutex)     │                 │
-│                 │ • replicas (std::mutex)     │                 │
-│                 │ • pubsub_channels (mutex)   │                 │
+│                 │ • kv_store_mutex            │                 │
+│                 │ • replicas_mutex            │                 │
+│                 │ • pubsub_mutex              │                 │
 │                 │ • Condition Variables       │                 │
 │                 └─────────────────────────────┘                 │
 └─────────────────────────────────────────────────────────────────┘
@@ -121,14 +122,14 @@ As a **portfolio project for technical roles**, this demonstrates:
 
 1. **Thread-Per-Client**: Each TCP connection spawns a detached `std::thread` for natural isolation of client state (transactions, subscriptions, blocking operations)
 
-2. **Fine-Grained Locking**: Separate mutexes for different resources instead of a global lock, maximizing concurrency:
+2. **Fine-Grained Locking**: Separate mutexes for different resources instead of a single global lock, maximizing concurrency:
    - `kv_store_mutex` for key-value operations
    - `replicas_mutex` for replication state
    - `pubsub_mutex` for subscription management
 
 3. **Condition Variables**: Used for efficient blocking operations:
-   - `BLPOP`: Threads sleep until list has elements
-   - `WAIT`: Threads sleep until replicas acknowledge
+   - `BLPOP`: Threads sleep until the list has elements
+   - `WAIT`: Threads sleep until enough replicas acknowledge, or the timeout expires
    - `XREAD`: Threads sleep until stream entries arrive
 
 ### Master-Replica Replication Architecture
@@ -153,7 +154,7 @@ As a **portfolio project for technical roles**, this demonstrates:
 
 **Replication Flow:**
 
-1. **Handshake** (3-way):
+1. **Handshake** (multi-step):
    ```
    Replica → Master: PING
    Replica → Master: REPLCONF listening-port <port>
@@ -165,33 +166,32 @@ As a **portfolio project for technical roles**, this demonstrates:
 
 2. **Command Propagation**:
    - Master forwards all write commands (`SET`, `DEL`, etc.) to replicas
-   - Commands serialized in RESP format
-   - Sent asynchronously to prevent client latency
+   - Commands are serialized in RESP format
+   - Sent asynchronously so client latency is not affected
 
 3. **Offset Tracking**:
-   - Master tracks global `master_repl_offset` (bytes propagated)
+   - Master tracks the global `master_repl_offset` (bytes propagated)
    - Each replica tracks `bytes_processed` (bytes applied)
-   - Periodic health checks via `REPLCONF GETACK *`
+   - Master sends `REPLCONF GETACK *` when `WAIT` is called to collect replica offsets
 
 4. **Synchronous Replication** (`WAIT`):
-   - Client blocks until N replicas acknowledge
+   - Client blocks until N replicas acknowledge, or the timeout expires
    - Implemented using condition variables for efficiency
 
 ---
-s
 
 ## 📊 Performance Characteristics
 
-| Operation | Time Complexity | Concurrency Model |
-|-----------|----------------|-------------------|
-| `GET` / `SET` | O(1) | Lock per access |
-| `LPUSH` / `RPUSH` | O(1) | Per-list lock |
-| `LRANGE` | O(N) | Read lock (allows concurrent reads) |
-| `ZADD` | O(log N) | Per-zset lock |
-| `XADD` | O(1) | Per-stream lock |
-| Replication Propagation | O(1) amortized | Asynchronous, non-blocking |
+| Operation | Time Complexity | Locking |
+|-----------|----------------|---------|
+| `GET` / `SET` | O(1) | `kv_store_mutex` held per access |
+| `LPUSH` / `RPUSH` | O(1) | `kv_store_mutex` |
+| `LRANGE` | O(N) | `kv_store_mutex` |
+| `ZADD` | O(log N) | `kv_store_mutex` |
+| `XADD` | O(1) | `kv_store_mutex` |
+| Replication propagation | O(R) per write (R = number of replicas) | Asynchronous, does not block the client |
 
-**Scalability**: With fine-grained locking, the server can handle 1000+ concurrent clients limited primarily by OS thread limits and memory, not lock contention.
+**Scalability**: Each client runs on its own thread, and separate mutexes guard separate resources, so unrelated operations do not block each other. Client count is limited mainly by OS thread limits and memory. Heavily contended access to the key-value store serializes on `kv_store_mutex`.
 
 ---
 
@@ -214,11 +214,10 @@ git clone https://github.com/mehta-aryan/redis-server-implementation.git
 cd redis-server-implementation
 
 # 2. Build
-mkdir build && cd build
-cmake ..
-cmake --build .
+cmake -B build -S .
+cmake --build build
 
-# 3. Run as standalone master
+# 3. Run as standalone master (from the repository root)
 ./your_program.sh
 
 # 4. In another terminal, test with redis-cli
@@ -261,7 +260,7 @@ redis-cli -p 6380
 redis-cli -p 6379
 127.0.0.1:6379> SET x 100
 OK
-127.0.0.1:6379> WAIT 2 5000  # Wait for 2 replicas, 5sec timeout
+127.0.0.1:6379> WAIT 2 5000  # Wait for 2 replicas, 5 sec timeout
 (integer) 2  # Both replicas acknowledged ✅
 ```
 
@@ -297,12 +296,12 @@ redis-server-implementation/
 │   │   └── parser.cpp         # RESP streaming parser
 │   │
 │   ├── server/
-│   │   ├── server.cpp         # Main event loop, socket handling
+│   │   ├── server.cpp         # Accept loop, socket handling
 │   │   └── client.cpp         # Per-client state management
 │   │
 │   ├── utils/
-│   │   ├── geohash.cpp        # Geospatial encoding (base32)
-│   │   └── sha256.cpp         # Cryptographic hashing
+│   │   ├── geohash.cpp        # Geospatial encoding (52-bit geohash score)
+│   │   └── sha256.cpp         # SHA-256 hashing
 │   │
 │   └── main.cpp               # Entry point, argument parsing
 │
@@ -313,13 +312,13 @@ redis-server-implementation/
 **Design Principles**:
 - **Separation of Concerns**: Commands, protocol, storage, and networking are isolated
 - **Single Responsibility**: Each `.cpp` file handles one domain
-- **Extensibility**: New commands require only adding to `commands/` and updating dispatcher
+- **Extensibility**: New commands require only adding to `commands/` and updating the dispatcher
 
 ---
 
 ## 🎓 Key Learning Outcomes
 
-This project demonstrates mastery of:
+This project demonstrates:
 
 ### Systems Programming
 - Raw socket programming with `socket()`, `bind()`, `listen()`, `accept()`
@@ -328,9 +327,8 @@ This project demonstrates mastery of:
 
 ### Distributed Systems
 - **Replication protocols**: Handshake, sync, propagation, acknowledgment
-- **Consistency models**: Eventual consistency (async replication) vs strong consistency (`WAIT`)
-- **Failure handling**: Replica disconnection, partial failures
-- **CAP theorem trade-offs**: Availability vs Consistency decisions
+- **Consistency trade-offs**: Asynchronous replication vs. acknowledgment-based `WAIT`, which narrows but does not eliminate the window for data loss
+- **Offset tracking**: Comparing master and replica byte offsets to measure replication progress
 
 ### Concurrency & Parallelism
 - Thread-per-client vs thread pool models (chose thread-per-client for simplicity)
@@ -342,7 +340,7 @@ This project demonstrates mastery of:
 - Incremental development (90+ stages from basic PING to full replication)
 - Modular architecture enabling independent testing
 - Clean code with clear abstractions
-- Version control with Git, proper commit history
+- Version control with Git and a clear commit history
 
 ---
 
@@ -356,10 +354,10 @@ This server was built through **90+ progressive stages**, each adding complexity
 | 6-15 | RESP parser, ECHO, SET/GET | Protocol implementation, string handling |
 | 16-25 | Expiry, concurrent clients | Timers, multi-threading |
 | 26-40 | Lists, blocking operations | Condition variables, deadlock prevention |
-| 41-55 | Streams, Transactions | Complex data structures, atomicity |
+| 41-55 | Streams, Transactions | Complex data structures, command queuing |
 | 56-70 | **Replication handshake** | State machines, binary protocol |
-| 71-80 | **Command propagation, WAIT** | Distributed consensus, offset tracking |
-| 81-90 | Pub/Sub, Auth, Geospatial | Advanced features, cryptography |
+| 71-80 | **Command propagation, WAIT** | Replica acknowledgment, offset tracking |
+| 81-90 | Pub/Sub, Auth, Geospatial | Advanced features, hashing |
 
 Each stage required passing automated tests before proceeding, ensuring correctness at every step.
 
@@ -367,15 +365,15 @@ Each stage required passing automated tests before proceeding, ensuring correctn
 
 ## 🔮 Future Enhancements
 
-Potential extensions demonstrating additional expertise:
+Potential extensions:
 
-- **Redis Cluster**: Consistent hashing, slot migration, CLUSTER commands
+- **Redis Cluster**: Hash slots, slot migration, `CLUSTER` commands
 - **AOF Persistence**: Append-only file for durability, background rewriting
 - **Event-Driven I/O**: Migrate to `epoll` (Linux) or `kqueue` (BSD/macOS) for better scalability
 - **Lock-Free Structures**: Use atomic operations for high-contention paths
 - **Lua Scripting**: Embed Lua for server-side computation (`EVAL` / `EVALSHA`)
-- **Compression**: LZF compression for RDB/replication stream
-- **Monitoring**: `INFO` command with metrics, slow log
+- **LZF Compression**: Support for LZF-compressed strings in RDB files
+- **Monitoring**: Extended `INFO` metrics and a slow log
 
 ---
 
@@ -397,7 +395,7 @@ MIT License - feel free to use this code for learning or as reference.
 
 **Built with passion for systems programming and distributed systems**
 
-⭐ Star this repo if you find it impressive! ⭐
+⭐ Star this repo if you find it useful! ⭐
 
 [Report Bug](https://github.com/mehta-aryan/redis-server-implementation/issues) • [Request Feature](https://github.com/mehta-aryan/redis-server-implementation/issues) • [View Documentation](https://github.com/mehta-aryan/redis-server-implementation/wiki)
 
