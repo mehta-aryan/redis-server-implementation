@@ -32,4 +32,22 @@ public:
         entry.string_val = std::to_string(val);
         return val;
     }
+
+    // Offset 0 is the most significant bit of the first byte.
+    static int set_bit(Entry& entry, size_t offset, int bit) {
+        size_t byte_index = offset / 8;
+        if (byte_index >= entry.string_val.size()) {
+            entry.string_val.resize(byte_index + 1, '\0');
+        }
+
+        unsigned char mask = 0x80 >> (offset % 8);
+        unsigned char byte = static_cast<unsigned char>(entry.string_val[byte_index]);
+        int old_bit = (byte & mask) ? 1 : 0;
+
+        if (bit) byte |= mask;
+        else byte &= ~mask;
+
+        entry.string_val[byte_index] = static_cast<char>(byte);
+        return old_bit;
+    }
 };

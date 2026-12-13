@@ -92,6 +92,41 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
         if (!error_msg.empty()) response = error_msg;
         else response = ":" + std::to_string(new_val) + "\r\n";
     }
+    else if (command == "SETBIT") {
+        if (args.size() != 4) return "-ERR wrong number of arguments for 'setbit' command\r\n";
+
+        std::string key = args[1];
+        long long offset = -1;
+        try {
+            size_t used = 0;
+            offset = std::stoll(args[2], &used);
+            if (used != args[2].size()) offset = -1;
+        } catch (...) {}
+
+        // Redis limits bitmaps to 2^32 bits (512 MB)
+        if (offset < 0 || offset > 4294967295LL) return "-ERR bit offset is not an integer or out of range\r\n";
+        if (args[3] != "0" && args[3] != "1") return "-ERR bit is not an integer or out of range\r\n";
+
+        int old_bit = 0;
+        bool wrong_type = false;
+
+        {
+            std::lock_guard<std::mutex> lock(db.kv_mutex);
+            auto it = db.kv_store.find(key);
+
+            if (it != db.kv_store.end() && db.is_expired(it->second)) {
+                db.kv_store.erase(it);
+            }
+
+            // A missing key becomes an empty string; an existing one keeps its TTL
+            Entry& entry = db.kv_store[key];
+            if (entry.type != VAL_STRING) wrong_type = true;
+            else old_bit = RedisString::set_bit(entry, offset, args[3] == "1");
+        }
+
+        if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
+        else response = ":" + std::to_string(old_bit) + "\r\n";
+    }
     else {
         response = "-ERR unknown command\r\n";
     }
