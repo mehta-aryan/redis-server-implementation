@@ -127,6 +127,36 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
         else response = ":" + std::to_string(old_bit) + "\r\n";
     }
+    else if (command == "GETBIT") {
+        if (args.size() != 3) return "-ERR wrong number of arguments for 'getbit' command\r\n";
+
+        std::string key = args[1];
+        long long offset = -1;
+        try {
+            size_t used = 0;
+            offset = std::stoll(args[2], &used);
+            if (used != args[2].size()) offset = -1;
+        } catch (...) {}
+
+        if (offset < 0 || offset > 4294967295LL) return "-ERR bit offset is not an integer or out of range\r\n";
+
+        int bit = 0;
+        bool wrong_type = false;
+
+        {
+            std::lock_guard<std::mutex> lock(db.kv_mutex);
+            auto it = db.kv_store.find(key);
+
+            if (it != db.kv_store.end()) {
+                if (db.is_expired(it->second)) db.kv_store.erase(it);
+                else if (it->second.type != VAL_STRING) wrong_type = true;
+                else bit = RedisString::get_bit(it->second, offset);
+            }
+        }
+
+        if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
+        else response = ":" + std::to_string(bit) + "\r\n";
+    }
     else {
         response = "-ERR unknown command\r\n";
     }

@@ -50,4 +50,13 @@ public:
         entry.string_val[byte_index] = static_cast<char>(byte);
         return old_bit;
     }
+
+    // Bits past the end of the string read as 0.
+    static int get_bit(const Entry& entry, size_t offset) {
+        size_t byte_index = offset / 8;
+        if (byte_index >= entry.string_val.size()) return 0;
+
+        unsigned char byte = static_cast<unsigned char>(entry.string_val[byte_index]);
+        return (byte & (0x80 >> (offset % 8))) ? 1 : 0;
+    }
 };
