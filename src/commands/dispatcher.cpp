@@ -84,7 +84,7 @@ std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> cl
         return AdminCommands::handle(client, args);
     }
     else if (command == "SET" || command == "GET" || command == "INCR" || 
-             command == "SETBIT" || command == "GETBIT") {
+             command == "SETBIT" || command == "GETBIT" || command == "STRLEN") {
         return StringCommands::handle(db, args);
     }
     else if (command == "RPUSH" || command == "LPUSH" || command == "LRANGE" || 
