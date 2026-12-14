@@ -178,6 +178,37 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
         else response = ":" + std::to_string(length) + "\r\n";
     }
+    else if (command == "BITCOUNT") {
+        if (args.size() < 2) return "-ERR wrong number of arguments for 'bitcount' command\r\n";
+        if (args.size() != 2 && args.size() != 4) return "-ERR syntax error\r\n";
+
+        std::string key = args[1];
+        long long start = 0, end = -1; // whole string by default
+
+        if (args.size() == 4) {
+            try {
+                start = std::stoll(args[2]);
+                end = std::stoll(args[3]);
+            } catch (...) { return "-ERR value is not an integer or out of range\r\n"; }
+        }
+
+        long long count = 0;
+        bool wrong_type = false;
+
+        {
+            std::lock_guard<std::mutex> lock(db.kv_mutex);
+            auto it = db.kv_store.find(key);
+
+            if (it != db.kv_store.end()) {
+                if (db.is_expired(it->second)) db.kv_store.erase(it);
+                else if (it->second.type != VAL_STRING) wrong_type = true;
+                else count = RedisString::bit_count(it->second, start, end);
+            }
+        }
+
+        if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
+        else response = ":" + std::to_string(count) + "\r\n";
+    }
     else {
         response = "-ERR unknown command\r\n";
     }

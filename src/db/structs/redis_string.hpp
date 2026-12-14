@@ -3,6 +3,8 @@
 #include <string>
 #include <optional>
 #include <stdexcept>
+#include <algorithm>
+#include <bitset>
 
 class RedisString {
 public:
@@ -58,5 +60,22 @@ public:
 
         unsigned char byte = static_cast<unsigned char>(entry.string_val[byte_index]);
         return (byte & (0x80 >> (offset % 8))) ? 1 : 0;
+    }
+
+    // Counts set bits in the inclusive byte range [start, end].
+    // Negative indexes count back from the end of the string.
+    static long long bit_count(const Entry& entry, long long start, long long end) {
+        if (start < 0 && end < 0 && start > end) return 0;
+
+        long long len = static_cast<long long>(entry.string_val.size());
+        if (start < 0) start = std::max(start + len, 0LL);
+        if (end < 0) end = std::max(end + len, 0LL);
+        if (end >= len) end = len - 1;
+
+        long long count = 0;
+        for (long long i = start; i <= end; ++i) {
+            count += std::bitset<8>(static_cast<unsigned char>(entry.string_val[i])).count();
+        }
+        return count;
     }
 };
