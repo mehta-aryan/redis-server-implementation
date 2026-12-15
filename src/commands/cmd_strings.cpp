@@ -209,6 +209,46 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
         else response = ":" + std::to_string(count) + "\r\n";
     }
+    else if (command == "BITOP") {
+        if (args.size() < 4) return "-ERR wrong number of arguments for 'bitop' command\r\n";
+        if (to_upper(args[1]) != "AND") return "-ERR syntax error\r\n";
+
+        std::string dest = args[2];
+        std::string result;
+        bool wrong_type = false;
+
+        {
+            // One lock for reading the sources and writing the destination
+            std::lock_guard<std::mutex> lock(db.kv_mutex);
+
+            for (size_t i = 3; i < args.size(); ++i) {
+                std::string source; // a missing key counts as an empty string
+                auto it = db.kv_store.find(args[i]);
+
+                if (it != db.kv_store.end()) {
+                    if (db.is_expired(it->second)) db.kv_store.erase(it);
+                    else if (it->second.type != VAL_STRING) { wrong_type = true; break; }
+                    else source = it->second.string_val;
+                }
+
+                if (i == 3) result = source;
+                else RedisString::bit_and(result, source);
+            }
+
+            if (!wrong_type) {
+                if (result.empty()) {
+                    db.kv_store.erase(dest);
+                } else {
+                    Entry entry;
+                    RedisString::set(entry, result);
+                    db.kv_store[dest] = entry;
+                }
+            }
+        }
+
+        if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
+        else response = ":" + std::to_string(result.size()) + "\r\n";
+    }
     else {
         response = "-ERR unknown command\r\n";
     }

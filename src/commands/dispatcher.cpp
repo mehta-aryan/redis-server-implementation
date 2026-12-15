@@ -51,7 +51,7 @@ std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, c
 
     static const std::set<std::string> write_commands = {
         "SET", "INCR", "RPUSH", "LPUSH", "LPOP", "BLPOP", 
-        "ZADD", "ZREM", "GEOADD", "XADD", "DEL", "SETBIT"
+        "ZADD", "ZREM", "GEOADD", "XADD", "DEL", "SETBIT", "BITOP"
     };
 
     if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-') {
@@ -85,7 +85,7 @@ std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> cl
     }
     else if (command == "SET" || command == "GET" || command == "INCR" || 
              command == "SETBIT" || command == "GETBIT" || command == "STRLEN" || 
-             command == "BITCOUNT") {
+             command == "BITCOUNT" || command == "BITOP") {
         return StringCommands::handle(db, args);
     }
     else if (command == "RPUSH" || command == "LPUSH" || command == "LRANGE" || 
