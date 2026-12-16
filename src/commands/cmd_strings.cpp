@@ -211,7 +211,8 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
     }
     else if (command == "BITOP") {
         if (args.size() < 4) return "-ERR wrong number of arguments for 'bitop' command\r\n";
-        if (to_upper(args[1]) != "AND") return "-ERR syntax error\r\n";
+        std::string op = to_upper(args[1]);
+        if (op != "AND" && op != "OR") return "-ERR syntax error\r\n";
 
         std::string dest = args[2];
         std::string result;
@@ -232,7 +233,8 @@ std::string StringCommands::handle(Database& db, const std::vector<std::string>&
                 }
 
                 if (i == 3) result = source;
-                else RedisString::bit_and(result, source);
+                else if (op == "AND") RedisString::bit_and(result, source);
+                else RedisString::bit_or(result, source);
             }
 
             if (!wrong_type) {

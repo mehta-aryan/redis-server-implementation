@@ -86,4 +86,12 @@ public:
             result[i] &= i < source.size() ? source[i] : '\0';
         }
     }
+
+    // result |= source, with the shorter string treated as zero-padded.
+    static void bit_or(std::string& result, const std::string& source) {
+        if (source.size() > result.size()) result.resize(source.size(), '\0');
+        for (size_t i = 0; i < source.size(); ++i) {
+            result[i] |= source[i];
+        }
+    }
 };
