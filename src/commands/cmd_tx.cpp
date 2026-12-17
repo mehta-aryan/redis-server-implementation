@@ -41,5 +41,12 @@ std::string TxCommands::handle(Database& db, std::shared_ptr<Client> client, con
             response = "+OK\r\n";
         }
     }
+    else if (command == "WATCH") {
+        if (args.size() < 2) {
+            response = "-ERR wrong number of arguments for 'watch' command\r\n";
+        } else {
+            response = "+OK\r\n";
+        }
+    }
     return response;
 }

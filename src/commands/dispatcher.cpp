@@ -38,7 +38,7 @@ std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, c
         }
     }
 
-    if (command == "MULTI" || command == "EXEC" || command == "DISCARD") {
+    if (command == "MULTI" || command == "EXEC" || command == "DISCARD" || command == "WATCH") {
         return TxCommands::handle(db, client, args);
     }
 
