@@ -100,5 +100,9 @@ std::string TxCommands::handle(Database& db, std::shared_ptr<Client> client, con
             response = "+OK\r\n";
         }
     }
+    else if (command == "UNWATCH") {
+        client->watched_keys.clear();
+        response = "+OK\r\n";
+    }
     return response;
 }

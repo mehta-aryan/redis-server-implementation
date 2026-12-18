@@ -60,6 +60,9 @@ static std::string route_command(Database& db, std::shared_ptr<Client> client,
     else if (command == "GEOADD" || command == "GEOPOS" || command == "GEODIST" || command == "GEOSEARCH") {
         return GeoCommands::handle(db, args);
     }
+    else if (command == "UNWATCH") { // only reached from EXEC or outside MULTI
+        return TxCommands::handle(db, client, args);
+    }
     else if (command == "TYPE" || command == "KEYS") { 
         return KeyCommands::handle(db, args);
     }
@@ -112,7 +115,9 @@ std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, c
         }
     }
 
-    if (command == "MULTI" || command == "EXEC" || command == "DISCARD" || command == "WATCH") {
+    // As in Redis, UNWATCH inside MULTI is queued, so EXEC still checks the watched keys
+    if (command == "MULTI" || command == "EXEC" || command == "DISCARD" || command == "WATCH" ||
+        (command == "UNWATCH" && !client->in_multi)) {
         return TxCommands::handle(db, client, args);
     }
 
