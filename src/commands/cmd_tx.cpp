@@ -42,9 +42,14 @@ std::string TxCommands::handle(Database& db, std::shared_ptr<Client> client, con
         }
     }
     else if (command == "WATCH") {
-        if (args.size() < 2) {
+        if (client->in_multi) {
+            response = "-ERR WATCH inside MULTI is not allowed\r\n";
+        } else if (args.size() < 2) {
             response = "-ERR wrong number of arguments for 'watch' command\r\n";
         } else {
+            for (size_t i = 1; i < args.size(); ++i) {
+                client->watched_keys.insert(args[i]);
+            }
             response = "+OK\r\n";
         }
     }
