@@ -81,6 +81,7 @@ std::string TxCommands::handle(Database& db, std::shared_ptr<Client> client, con
         } else {
             client->in_multi = false;
             client->transaction_queue.clear();
+            client->watched_keys.clear();
             response = "+OK\r\n";
         }
     }
