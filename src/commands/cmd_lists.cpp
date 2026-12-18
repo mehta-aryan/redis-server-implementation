@@ -4,6 +4,7 @@
 #include "../server/client.hpp"
 #include <iostream>
 #include <memory>
+#include <chrono>
 
 std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
     std::string command = to_upper(args[0]);
@@ -190,6 +191,10 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
         auto blocker = std::make_shared<BlockedClient>();
         blocker->key_waiting_on = key;
 
+        // Inside EXEC, BLPOP doesn't block and the caller already holds tx_mutex
+        bool in_transaction = client->in_multi;
+        std::unique_lock<std::mutex> tx_lock(db.tx_mutex, std::defer_lock);
+        if (!in_transaction) tx_lock.lock();
         std::unique_lock<std::mutex> lock(db.kv_mutex);
         
         auto should_return = [&]() -> bool {
@@ -201,30 +206,36 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
             return (it != db.kv_store.end() && it->second.type == VAL_LIST && !it->second.list_val.empty());
         };
 
+        if (!in_transaction) {
+            auto deadline = std::chrono::steady_clock::now() +
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(timeout_sec));
+
+            while (!should_return()) {
+                db.blocking_keys[key].push(blocker);
+                tx_lock.unlock(); // writers must be able to run while we wait
+
+                if (timeout_sec > 0.001) {
+                    if (!blocker->cv.wait_until(lock, deadline, should_return)) break;
+                } else {
+                    blocker->cv.wait(lock, should_return);
+                }
+
+                // Take both locks again in order, then re-check
+                lock.unlock();
+                tx_lock.lock();
+                lock.lock();
+            }
+        }
+
         if (should_return()) {
             auto it = db.kv_store.find(key);
             std::string val = RedisList::pop_front(it->second);
             if (it->second.list_val.empty()) db.kv_store.erase(it);
+            db.key_versions[key]++;
             response = "*2\r\n$" + std::to_string(key.length()) + "\r\n" + key + "\r\n$" + std::to_string(val.length()) + "\r\n" + val + "\r\n";
         } else {
-            db.blocking_keys[key].push(blocker);
-
-            bool success = false;
-            if (timeout_sec > 0.001) {
-                success = blocker->cv.wait_for(lock, std::chrono::duration<double>(timeout_sec), should_return);
-            } else {
-                blocker->cv.wait(lock, should_return);
-                success = true;
-            }
-
-            if (success && should_return()) {
-                auto it = db.kv_store.find(key);
-                std::string val = RedisList::pop_front(it->second);
-                if (it->second.list_val.empty()) db.kv_store.erase(it);
-                response = "*2\r\n$" + std::to_string(key.length()) + "\r\n" + key + "\r\n$" + std::to_string(val.length()) + "\r\n" + val + "\r\n";
-            } else {
-                response = "*-1\r\n";
-            }
+            response = "*-1\r\n";
         }
     }
     else {

@@ -17,69 +17,30 @@
 #include <set>
 #include <sys/socket.h>
 
-std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
-    if (args.empty()) return "";
-    std::string command = to_upper(args[0]);
+static const std::set<std::string> write_commands = {
+    "SET", "INCR", "RPUSH", "LPUSH", "LPOP", "BLPOP", 
+    "ZADD", "ZREM", "GEOADD", "XADD", "DEL", "SETBIT", "BITOP"
+};
 
-    if (!client->is_authenticated) {
-        bool is_auth_command = (command == "AUTH" || command == "QUIT");
-        if (!is_auth_command) {
-            return "-NOAUTH Authentication required.\r\n";
-        }
-    }
+// Marks the written key as modified for WATCH. The caller holds tx_mutex.
+static void touch_written_key(Database& db, const std::string& command,
+                              const std::vector<std::string>& args, const std::string& response) {
+    // BLPOP does this itself, at the moment it pops
+    if (write_commands.count(command) == 0 || command == "BLPOP" || response.empty()) return;
 
-    if (!client->subscriptions.empty()) {
-        bool is_allowed = (command == "SUBSCRIBE" || command == "UNSUBSCRIBE" || 
-                           command == "PSUBSCRIBE" || command == "PUNSUBSCRIBE" || 
-                           command == "PING" || command == "QUIT");
-        
-        if (!is_allowed) {
-            return "-ERR Can't execute '" + args[0] + "': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context\r\n";
-        }
-    }
+    // A bad score can stop ZADD after it has already added some members
+    bool partial_zadd = command == "ZADD" && response == "-ERR value is not a valid float\r\n";
+    if (response[0] == '-' && !partial_zadd) return;
 
-    if (command == "MULTI" || command == "EXEC" || command == "DISCARD" || command == "WATCH") {
-        return TxCommands::handle(db, client, args);
-    }
+    // Replies that mean nothing was modified
+    if (command == "LPOP" && (response == "$-1\r\n" || response == "*0\r\n")) return;
+    if ((command == "ZREM" || command == "BITOP") && response == ":0\r\n") return;
 
-    if (client->in_multi) {
-        client->transaction_queue.push_back(args);
-        return "+QUEUED\r\n";
-    }
-
-    std::string response = execute_command(db, client, args);
-
-    static const std::set<std::string> write_commands = {
-        "SET", "INCR", "RPUSH", "LPUSH", "LPOP", "BLPOP", 
-        "ZADD", "ZREM", "GEOADD", "XADD", "DEL", "SETBIT", "BITOP"
-    };
-
-    if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-') {
-        std::string propagation_msg = "*" + std::to_string(args.size()) + "\r\n";
-        for (const auto& arg : args) {
-            propagation_msg += "$" + std::to_string(arg.length()) + "\r\n" + arg + "\r\n";
-        }
-
-        db.config.master_repl_offset += propagation_msg.length();
-
-        std::lock_guard<std::mutex> lock(db.replication_mutex);
-        auto it = db.replicas.begin();
-        while (it != db.replicas.end()) {
-            if (auto replica = it->lock()) {
-                send(replica->fd, propagation_msg.c_str(), propagation_msg.length(), 0);
-                ++it;
-            } else {
-                it = db.replicas.erase(it);
-            }
-        }
-    }
-
-    return response;
+    db.key_versions[command == "BITOP" ? args[2] : args[1]]++;
 }
 
-std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
-    std::string command = to_upper(args[0]);
-
+static std::string route_command(Database& db, std::shared_ptr<Client> client,
+                                 const std::string& command, const std::vector<std::string>& args) {
     if (command == "PING" || command == "ECHO") {
         return AdminCommands::handle(client, args);
     }
@@ -128,4 +89,70 @@ std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> cl
     }
     
     return "-ERR unknown command\r\n";
+}
+
+std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
+    if (args.empty()) return "";
+    std::string command = to_upper(args[0]);
+
+    if (!client->is_authenticated) {
+        bool is_auth_command = (command == "AUTH" || command == "QUIT");
+        if (!is_auth_command) {
+            return "-NOAUTH Authentication required.\r\n";
+        }
+    }
+
+    if (!client->subscriptions.empty()) {
+        bool is_allowed = (command == "SUBSCRIBE" || command == "UNSUBSCRIBE" || 
+                           command == "PSUBSCRIBE" || command == "PUNSUBSCRIBE" || 
+                           command == "PING" || command == "QUIT");
+        
+        if (!is_allowed) {
+            return "-ERR Can't execute '" + args[0] + "': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context\r\n";
+        }
+    }
+
+    if (command == "MULTI" || command == "EXEC" || command == "DISCARD" || command == "WATCH") {
+        return TxCommands::handle(db, client, args);
+    }
+
+    if (client->in_multi) {
+        client->transaction_queue.push_back(args);
+        return "+QUEUED\r\n";
+    }
+
+    // Writes wait for any running EXEC. BLPOP can block, so it locks for itself.
+    std::unique_lock<std::mutex> tx_lock(db.tx_mutex, std::defer_lock);
+    if (write_commands.count(command) > 0 && command != "BLPOP") tx_lock.lock();
+
+    std::string response = execute_command(db, client, args);
+
+    if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-') {
+        std::string propagation_msg = "*" + std::to_string(args.size()) + "\r\n";
+        for (const auto& arg : args) {
+            propagation_msg += "$" + std::to_string(arg.length()) + "\r\n" + arg + "\r\n";
+        }
+
+        db.config.master_repl_offset += propagation_msg.length();
+
+        std::lock_guard<std::mutex> lock(db.replication_mutex);
+        auto it = db.replicas.begin();
+        while (it != db.replicas.end()) {
+            if (auto replica = it->lock()) {
+                send(replica->fd, propagation_msg.c_str(), propagation_msg.length(), 0);
+                ++it;
+            } else {
+                it = db.replicas.erase(it);
+            }
+        }
+    }
+
+    return response;
+}
+
+std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
+    std::string command = to_upper(args[0]);
+    std::string response = route_command(db, client, command, args);
+    touch_written_key(db, command, args, response);
+    return response;
 }

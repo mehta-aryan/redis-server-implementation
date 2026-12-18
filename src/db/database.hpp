@@ -40,6 +40,12 @@ public:
     std::mutex kv_mutex;
     std::unordered_map<std::string, std::queue<std::weak_ptr<BlockedClient>>> blocking_keys;
 
+    // Held by every write command and for the whole of EXEC, so no write can land
+    // between the WATCH check and the transaction. Lock order: tx_mutex, kv_mutex.
+    std::mutex tx_mutex;
+    // Bumped on every write to a key, for WATCH. Guarded by tx_mutex.
+    std::unordered_map<std::string, uint64_t> key_versions;
+
     std::mutex pubsub_mutex;
     std::unordered_map<std::string, std::set<Client*>> pubsub_channels;
 
