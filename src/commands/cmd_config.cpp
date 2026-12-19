@@ -20,6 +20,18 @@ std::string ConfigCommands::handle(Database& db, const std::vector<std::string>&
         } else if (parameter == "dbfilename") {
             value = db.config.dbfilename;
             found = true;
+        } else if (parameter == "appendonly") {
+            value = db.config.appendonly;
+            found = true;
+        } else if (parameter == "appenddirname") {
+            value = db.config.appenddirname;
+            found = true;
+        } else if (parameter == "appendfilename") {
+            value = db.config.appendfilename;
+            found = true;
+        } else if (parameter == "appendfsync") {
+            value = db.config.appendfsync;
+            found = true;
         }
 
         if (found) {

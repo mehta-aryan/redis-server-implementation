@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <set>
 #include <vector>
+#include <filesystem>
 
 class Client;
 
@@ -23,8 +24,12 @@ struct User {
 };
 
 struct ServerConfig {
-    std::string dir = "/tmp/redis-data";
+    std::string dir = std::filesystem::current_path().string();
     std::string dbfilename = "dump.rdb";
+    std::string appendonly = "no";
+    std::string appenddirname = "appendonlydir";
+    std::string appendfilename = "appendonly.aof";
+    std::string appendfsync = "everysec";
     int port = 6379;
     std::string role = "master"; 
     std::string master_host;
