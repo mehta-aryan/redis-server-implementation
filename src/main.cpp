@@ -15,6 +15,18 @@ int main(int argc, char **argv) {
         } else if (arg == "--dbfilename" && i + 1 < argc) {
             server.db.config.dbfilename = argv[i + 1];
             i++; 
+        } else if (arg == "--appendonly" && i + 1 < argc) {
+            server.db.config.appendonly = argv[i + 1];
+            i++;
+        } else if (arg == "--appenddirname" && i + 1 < argc) {
+            server.db.config.appenddirname = argv[i + 1];
+            i++;
+        } else if (arg == "--appendfilename" && i + 1 < argc) {
+            server.db.config.appendfilename = argv[i + 1];
+            i++;
+        } else if (arg == "--appendfsync" && i + 1 < argc) {
+            server.db.config.appendfsync = argv[i + 1];
+            i++;
         } else if (arg == "--port" && i + 1 < argc) {
             try {
                 server.db.config.port = std::stoi(argv[i + 1]);
