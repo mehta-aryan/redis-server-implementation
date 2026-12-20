@@ -15,6 +15,7 @@
 #include <sstream>
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 
 void Server::run(int port) {
@@ -29,6 +30,13 @@ void Server::run(int port) {
         std::filesystem::create_directories(aof_dir, ec);
         if (ec) {
             std::cerr << "Failed to create append-only directory: " << ec.message() << "\n";
+            return;
+        }
+
+        // Append mode keeps the contents of an existing file
+        std::ofstream aof_file(aof_dir / (db.config.appendfilename + ".1.incr.aof"), std::ios::app);
+        if (!aof_file) {
+            std::cerr << "Failed to create append-only file\n";
             return;
         }
     }
