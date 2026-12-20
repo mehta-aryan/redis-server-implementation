@@ -14,12 +14,24 @@
 #include <vector>
 #include <sstream>
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 void Server::run(int port) {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
     
     db.load_from_file();
+
+    if (db.config.appendonly == "yes") {
+        auto aof_dir = std::filesystem::path(db.config.dir) / db.config.appenddirname;
+        std::error_code ec;
+        std::filesystem::create_directories(aof_dir, ec);
+        if (ec) {
+            std::cerr << "Failed to create append-only directory: " << ec.message() << "\n";
+            return;
+        }
+    }
 
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) {
