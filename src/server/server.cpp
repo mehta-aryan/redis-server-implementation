@@ -33,11 +33,25 @@ void Server::run(int port) {
             return;
         }
 
+        std::string incr_name = db.config.appendfilename + ".1.incr.aof";
+
         // Append mode keeps the contents of an existing file
-        std::ofstream aof_file(aof_dir / (db.config.appendfilename + ".1.incr.aof"), std::ios::app);
+        std::ofstream aof_file(aof_dir / incr_name, std::ios::app);
         if (!aof_file) {
             std::cerr << "Failed to create append-only file\n";
             return;
+        }
+
+        // An existing manifest is left as it is
+        auto manifest_path = aof_dir / (db.config.appendfilename + ".manifest");
+        if (!std::filesystem::exists(manifest_path)) {
+            std::ofstream manifest(manifest_path);
+            manifest << "file " << incr_name << " seq 1 type i\n";
+            manifest.close();
+            if (!manifest) {
+                std::cerr << "Failed to create manifest file\n";
+                return;
+            }
         }
     }
 
