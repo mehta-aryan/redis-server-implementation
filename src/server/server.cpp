@@ -14,9 +14,6 @@
 #include <vector>
 #include <sstream>
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <system_error>
 
 void Server::run(int port) {
     std::cout << std::unitbuf;
@@ -24,36 +21,7 @@ void Server::run(int port) {
     
     db.load_from_file();
 
-    if (db.config.appendonly == "yes") {
-        auto aof_dir = std::filesystem::path(db.config.dir) / db.config.appenddirname;
-        std::error_code ec;
-        std::filesystem::create_directories(aof_dir, ec);
-        if (ec) {
-            std::cerr << "Failed to create append-only directory: " << ec.message() << "\n";
-            return;
-        }
-
-        std::string incr_name = db.config.appendfilename + ".1.incr.aof";
-
-        // Append mode keeps the contents of an existing file
-        std::ofstream aof_file(aof_dir / incr_name, std::ios::app);
-        if (!aof_file) {
-            std::cerr << "Failed to create append-only file\n";
-            return;
-        }
-
-        // An existing manifest is left as it is
-        auto manifest_path = aof_dir / (db.config.appendfilename + ".manifest");
-        if (!std::filesystem::exists(manifest_path)) {
-            std::ofstream manifest(manifest_path);
-            manifest << "file " << incr_name << " seq 1 type i\n";
-            manifest.close();
-            if (!manifest) {
-                std::cerr << "Failed to create manifest file\n";
-                return;
-            }
-        }
-    }
+    if (db.config.appendonly == "yes" && !db.open_aof()) return;
 
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) {

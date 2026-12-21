@@ -233,6 +233,7 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
             std::string val = RedisList::pop_front(it->second);
             if (it->second.list_val.empty()) db.kv_store.erase(it);
             db.key_versions[key]++;
+            db.append_to_aof({"LPOP", key}); // logged as LPOP so a replay never blocks
             response = "*2\r\n$" + std::to_string(key.length()) + "\r\n" + key + "\r\n$" + std::to_string(val.length()) + "\r\n" + val + "\r\n";
         } else {
             response = "*-1\r\n";

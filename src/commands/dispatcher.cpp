@@ -39,6 +39,16 @@ static void touch_written_key(Database& db, const std::string& command,
     db.key_versions[command == "BITOP" ? args[2] : args[1]]++;
 }
 
+// Logs a successful write to the AOF. The caller holds tx_mutex.
+static void log_write(Database& db, const std::string& command,
+                      const std::vector<std::string>& args, const std::string& response) {
+    // BLPOP does this itself, at the moment it pops
+    if (write_commands.count(command) == 0 || command == "BLPOP") return;
+    if (response.empty() || response[0] == '-') return;
+
+    db.append_to_aof(args);
+}
+
 static std::string route_command(Database& db, std::shared_ptr<Client> client,
                                  const std::string& command, const std::vector<std::string>& args) {
     if (command == "PING" || command == "ECHO") {
@@ -159,5 +169,6 @@ std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> cl
     std::string command = to_upper(args[0]);
     std::string response = route_command(db, client, command, args);
     touch_written_key(db, command, args, response);
+    log_write(db, command, args, response);
     return response;
 }
