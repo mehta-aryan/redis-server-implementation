@@ -1,6 +1,7 @@
 #include "server.hpp"
 #include "client.hpp"
 #include "../commands/dispatcher.hpp"
+#include "../protocol/parser.hpp"
 #include "../utils/utils.hpp"
 #include <iostream>
 #include <unistd.h>
@@ -14,14 +15,21 @@
 #include <vector>
 #include <sstream>
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 
 void Server::run(int port) {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
     
-    db.load_from_file();
-
-    if (db.config.appendonly == "yes" && !db.open_aof()) return;
+    // As in Redis, the AOF takes the place of the RDB file when enabled
+    if (db.config.appendonly == "yes") {
+        if (!db.prepare_aof()) return;
+        replay_aof(); // before open_aof, so replayed commands aren't logged again
+        if (!db.open_aof()) return;
+    } else {
+        db.load_from_file();
+    }
 
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) {
@@ -68,6 +76,26 @@ void Server::run(int port) {
                 client->handle_requests();
             }).detach();
         }
+    }
+}
+
+void Server::replay_aof() {
+    std::ifstream file(db.aof_path, std::ios::binary);
+    if (!file) return;
+
+    std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+    // A client with no socket, used only to run the logged commands
+    auto replay_client = std::make_shared<Client>(-1, this->db);
+
+    size_t pos = 0;
+    while (pos < data.size()) {
+        std::vector<std::string> args;
+        size_t command_size = Parser::parse_resp_array(data, pos, args);
+        if (command_size == 0) break; // incomplete or corrupt tail
+
+        if (!args.empty()) Dispatcher::execute_command(db, replay_client, args);
+        pos += command_size;
     }
 }
 

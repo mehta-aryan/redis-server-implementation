@@ -7,6 +7,7 @@ public:
     void run(int port);
     
 private:
+    void replay_aof();
     void connect_to_master();
     void handle_replication_stream(int master_fd);
 };

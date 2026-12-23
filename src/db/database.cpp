@@ -41,7 +41,7 @@ void Database::load_from_file() {
     loader.load(path);
 }
 
-bool Database::open_aof() {
+bool Database::prepare_aof() {
     auto aof_dir = std::filesystem::path(config.dir) / config.appenddirname;
     std::error_code ec;
     std::filesystem::create_directories(aof_dir, ec);
@@ -82,8 +82,13 @@ bool Database::open_aof() {
         return false;
     }
 
+    aof_path = (aof_dir / incr_name).string();
+    return true;
+}
+
+bool Database::open_aof() {
     // Creates the file if it is missing and keeps any existing contents
-    aof_fd = open((aof_dir / incr_name).c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    aof_fd = open(aof_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (aof_fd < 0) {
         std::cerr << "Failed to open append-only file\n";
         return false;

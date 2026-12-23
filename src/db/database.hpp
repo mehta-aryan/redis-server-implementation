@@ -50,7 +50,9 @@ public:
     std::mutex tx_mutex;
     // Bumped on every write to a key, for WATCH. Guarded by tx_mutex.
     std::unordered_map<std::string, uint64_t> key_versions;
-    // Active incremental AOF file, -1 when AOF is off. Appends are guarded by tx_mutex.
+    // Active incremental AOF file, as named by the manifest
+    std::string aof_path;
+    // -1 when AOF is off or still loading. Appends are guarded by tx_mutex.
     int aof_fd = -1;
 
     std::mutex pubsub_mutex;
@@ -71,6 +73,7 @@ public:
     void notify_blocked_clients(const std::string& key);
     bool is_expired(const Entry& entry);
     void load_from_file(); 
+    bool prepare_aof();
     bool open_aof();
     void append_to_aof(const std::vector<std::string>& args);
 };
