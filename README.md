@@ -35,8 +35,6 @@ cmake --build build
 ./build/redis
 ```
 
-`./your_program.sh` builds and runs in one step, but requires `VCPKG_ROOT` to be set.
-
 | Option | Default | Description |
 |---|---|---|
 | `--port <n>` | `6379` | Listening port |

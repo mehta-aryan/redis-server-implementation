@@ -8,7 +8,7 @@ const double GEO_LAT_MAX = 85.05112878;
 const double GEO_LONG_MIN = -180.0;
 const double GEO_LONG_MAX = 180.0;
 
-// Earth Radius in meters (specified by instructions)
+// Earth Radius in meters
 const double EARTH_RADIUS_M = 6372797.560856;
 const double PI = 3.14159265358979323846;
 
