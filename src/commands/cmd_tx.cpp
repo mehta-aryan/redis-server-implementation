@@ -67,7 +67,7 @@ std::string TxCommands::handle(Database& db, std::shared_ptr<Client> client, con
           } else {
                response = "*" + std::to_string(client->transaction_queue.size()) + "\r\n";
                for (const auto& queued_args : client->transaction_queue) {
-                   response += Dispatcher::execute_command(db, client, without_block(queued_args));
+                   response += Dispatcher::execute_command(db, client, without_block(queued_args), client->fd >= 0);
                }
           }
           client->watched_keys.clear();

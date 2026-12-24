@@ -37,7 +37,6 @@ static void touch_written_key(Database& db, const std::string& command,
     if (command == "LPOP" && (response == "$-1\r\n" || response == "*0\r\n")) return;
     if ((command == "ZREM" || command == "BITOP") && response == ":0\r\n") return;
 
-
     db.key_versions[command == "BITOP" ? args[2] : args[1]]++;
 }
 
@@ -50,6 +49,33 @@ static void log_write(Database& db, const std::string& command,
     if (command == "SET" && response == "$-1\r\n") return;
 
     db.append_to_aof(args);
+}
+
+// Propagates a successful write to connected replicas.
+static void propagate_write(Database& db, const std::string& command,
+                            const std::vector<std::string>& args, const std::string& response) {
+    if (write_commands.count(command) == 0) return;
+    if (response.empty() || response[0] == '-') return;
+    if (command == "SET" && response == "$-1\r\n") return;
+    if (command == "BLPOP" && response == "*-1\r\n") return;
+
+    std::string propagation_msg = "*" + std::to_string(args.size()) + "\r\n";
+    for (const auto& arg : args) {
+        propagation_msg += "$" + std::to_string(arg.length()) + "\r\n" + arg + "\r\n";
+    }
+
+    db.config.master_repl_offset += propagation_msg.length();
+
+    std::lock_guard<std::mutex> lock(db.replication_mutex);
+    auto it = db.replicas.begin();
+    while (it != db.replicas.end()) {
+        if (auto replica = it->lock()) {
+            send(replica->fd, propagation_msg.c_str(), propagation_msg.length(), 0);
+            ++it;
+        } else {
+            it = db.replicas.erase(it);
+        }
+    }
 }
 
 static std::string route_command(Database& db, std::shared_ptr<Client> client,
@@ -143,37 +169,18 @@ std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, c
     std::unique_lock<std::mutex> tx_lock(db.tx_mutex, std::defer_lock);
     if (write_commands.count(command) > 0 && command != "BLPOP") tx_lock.lock();
 
-    std::string response = execute_command(db, client, args);
-
-    if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-' &&
-        !(command == "SET" && response == "$-1\r\n")) {
-            
-        std::string propagation_msg = "*" + std::to_string(args.size()) + "\r\n";
-        for (const auto& arg : args) {
-            propagation_msg += "$" + std::to_string(arg.length()) + "\r\n" + arg + "\r\n";
-        }
-
-        db.config.master_repl_offset += propagation_msg.length();
-
-        std::lock_guard<std::mutex> lock(db.replication_mutex);
-        auto it = db.replicas.begin();
-        while (it != db.replicas.end()) {
-            if (auto replica = it->lock()) {
-                send(replica->fd, propagation_msg.c_str(), propagation_msg.length(), 0);
-                ++it;
-            } else {
-                it = db.replicas.erase(it);
-            }
-        }
-    }
-
-    return response;
+    return execute_command(db, client, args, true);
 }
 
-std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
+std::string Dispatcher::execute_command(Database& db, std::shared_ptr<Client> client,
+                                        const std::vector<std::string>& args, bool propagate) {
+    if (args.empty()) return "";
     std::string command = to_upper(args[0]);
     std::string response = route_command(db, client, command, args);
     touch_written_key(db, command, args, response);
     log_write(db, command, args, response);
+    if (propagate && client && client->fd >= 0) {
+        propagate_write(db, command, args, response);
+    }
     return response;
 }
