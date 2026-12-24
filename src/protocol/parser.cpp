@@ -11,7 +11,10 @@ size_t Parser::parse_resp_array(const std::string& buffer, size_t pos, std::vect
 
     int num_args = 0;
     try {
-        num_args = std::stoi(buffer.substr(pos + 1, line_end - (pos + 1)));
+        std::string num_str = buffer.substr(pos + 1, line_end - (pos + 1));
+        size_t used = 0;
+        num_args = std::stoi(num_str, &used);
+        if (used != num_str.size() || num_args < 0) return 0;
     } catch (...) {
         return 0;
     }
@@ -29,16 +32,20 @@ size_t Parser::parse_resp_array(const std::string& buffer, size_t pos, std::vect
 
         int arg_len = 0;
         try {
-            arg_len = std::stoi(buffer.substr(current_pos + 1, len_end - (current_pos + 1)));
+            std::string len_str = buffer.substr(current_pos + 1, len_end - (current_pos + 1));
+            size_t used = 0;
+            arg_len = std::stoi(len_str, &used);
+            if (used != len_str.size() || arg_len < 0) return 0;
         } catch (...) {
             return 0;
         }
 
         size_t arg_start = len_end + 2;
-        if (buffer.size() < arg_start + arg_len + 2) return 0;
+        size_t ulen = static_cast<size_t>(arg_len);
+        if (buffer.size() - arg_start < ulen + 2) return 0;
 
-        args.push_back(buffer.substr(arg_start, arg_len));
-        current_pos = arg_start + arg_len + 2;
+        args.push_back(buffer.substr(arg_start, ulen));
+        current_pos = arg_start + ulen + 2;
     }
 
     return current_pos - pos;

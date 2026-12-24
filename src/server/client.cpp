@@ -1,11 +1,13 @@
 #include "client.hpp"
 #include "../protocol/parser.hpp"
 #include "../commands/dispatcher.hpp"
+#include <cerrno>
 #include <unistd.h>
 #include <iostream>
 #include <algorithm>
 #include <cstring>
 #include <sys/socket.h>
+
 
 Client::Client(int fd, Database& db) : fd(fd), db(db) {
     blocker = std::make_shared<BlockedClient>();
@@ -51,12 +53,21 @@ void Client::handle_requests() {
             if (command_size == 0) break;
 
             std::string response = Dispatcher::dispatch(db, shared_from_this(), args);
-            
+
             if (!response.empty()) {
-                send(fd, response.c_str(), response.length(), 0);
+                size_t total_sent = 0;
+                while (total_sent < response.length()) {
+                    ssize_t sent = send(fd, response.c_str() + total_sent, response.length() - total_sent, 0);
+                    if (sent <= 0) {
+                        if (sent < 0 && errno == EINTR) continue;
+                        return;
+                    }
+                    total_sent += static_cast<size_t>(sent);
+                }
             }
-            
+
             processed_bytes += command_size;
+
         }
         
         accumulated_data.erase(0, processed_bytes);

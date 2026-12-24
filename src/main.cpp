@@ -1,10 +1,13 @@
 #include "server/server.hpp"
+#include <csignal>
 #include <string>
 #include <vector>
 #include <iostream>
 #include <sstream>
 
 int main(int argc, char **argv) {
+    std::signal(SIGPIPE, SIG_IGN);
+
     Server server;
 
     for (int i = 1; i < argc; ++i) {

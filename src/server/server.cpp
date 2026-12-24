@@ -203,10 +203,14 @@ void Server::handle_replication_stream(int master_fd) {
                 if (buffer.empty() || buffer[0] != '*') break;
 
                 size_t line_end = buffer.find("\r\n");
-                if (line_end == std::string::npos) break; 
+                if (line_end == std::string::npos) break;
 
                 try {
-                    int num_args = std::stoi(buffer.substr(1, line_end - 1));
+                    std::string num_str = buffer.substr(1, line_end - 1);
+                    size_t num_used = 0;
+                    int num_args = std::stoi(num_str, &num_used);
+                    if (num_used != num_str.size() || num_args < 0) break;
+
                     size_t current_pos = line_end + 2;
                     std::vector<std::string> args;
                     bool complete_command = true;
@@ -214,37 +218,41 @@ void Server::handle_replication_stream(int master_fd) {
                     for (int i = 0; i < num_args; ++i) {
                         if (current_pos >= buffer.size()) { complete_command = false; break; }
                         if (buffer[current_pos] != '$') { complete_command = false; break; }
-                        
+
                         size_t len_end = buffer.find("\r\n", current_pos);
                         if (len_end == std::string::npos) { complete_command = false; break; }
 
-                        int arg_len = std::stoi(buffer.substr(current_pos + 1, len_end - (current_pos + 1)));
-                        size_t arg_start = len_end + 2;
-                        
-                        if (buffer.size() < arg_start + arg_len + 2) { complete_command = false; break; }
+                        std::string len_str = buffer.substr(current_pos + 1, len_end - (current_pos + 1));
+                        size_t len_used = 0;
+                        int arg_len = std::stoi(len_str, &len_used);
+                        if (len_used != len_str.size() || arg_len < 0) { complete_command = false; break; }
 
-                        args.push_back(buffer.substr(arg_start, arg_len));
-                        current_pos = arg_start + arg_len + 2; 
+                        size_t arg_start = len_end + 2;
+                        size_t ulen = static_cast<size_t>(arg_len);
+                        if (buffer.size() - arg_start < ulen + 2) { complete_command = false; break; }
+
+                        args.push_back(buffer.substr(arg_start, ulen));
+                        current_pos = arg_start + ulen + 2;
                     }
 
                     if (complete_command) {
                         std::string response = Dispatcher::dispatch(db, master_client, args);
-                        
+
                         if (args.size() > 1 && to_upper(args[0]) == "REPLCONF" && to_upper(args[1]) == "GETACK") {
-                             send(master_fd, response.c_str(), response.length(), 0);
+                            send(master_fd, response.c_str(), response.length(), 0);
                         }
 
                         db.bytes_processed += current_pos;
-
                         buffer.erase(0, current_pos);
                     } else {
-                        break; 
+                        break;
                     }
                 } catch (...) {
-                    break; 
+                    break;
                 }
             }
         }
+
     }
     close(master_fd);
 }

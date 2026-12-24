@@ -37,16 +37,26 @@ std::string ReplicationCommands::handle(Database& db, std::shared_ptr<Client> cl
         }
         
         if (args.size() > 2 && to_upper(args[1]) == "ACK") {
-             long long ack_offset = std::stoll(args[2]);
-             
-             {
-                 std::lock_guard<std::mutex> lock(db.replication_mutex);
-                 client->repl_offset = ack_offset;
-             }
-             
-             db.wait_cv.notify_all();
-             return "";
+            long long ack_offset = 0;
+            try {
+                size_t used = 0;
+                ack_offset = std::stoll(args[2], &used);
+                if (used != args[2].size() || ack_offset < 0) {
+                    return "-ERR value is not an integer or out of range\r\n";
+                }
+            } catch (...) {
+                return "-ERR value is not an integer or out of range\r\n";
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(db.replication_mutex);
+                client->repl_offset = ack_offset;
+            }
+
+            db.wait_cv.notify_all();
+            return "";
         }
+
 
         return "+OK\r\n";
     }
@@ -71,9 +81,19 @@ std::string ReplicationCommands::handle(Database& db, std::shared_ptr<Client> cl
     }
     else if (command == "WAIT") {
         if (args.size() < 3) return "-ERR wrong number of arguments for 'wait' command\r\n";
-        
-        int req_replicas = std::stoi(args[1]);
-        int timeout_ms = std::stoi(args[2]);
+
+        int req_replicas = 0;
+        int timeout_ms = 0;
+        try {
+            size_t used1 = 0, used2 = 0;
+            req_replicas = std::stoi(args[1], &used1);
+            timeout_ms = std::stoi(args[2], &used2);
+            if (used1 != args[1].size() || used2 != args[2].size() || req_replicas < 0 || timeout_ms < 0) {
+                return "-ERR value is not an integer or out of range\r\n";
+            }
+        } catch (...) {
+            return "-ERR value is not an integer or out of range\r\n";
+        }
         long long target_offset = db.config.master_repl_offset;
 
         if (target_offset == 0 || req_replicas == 0) {
