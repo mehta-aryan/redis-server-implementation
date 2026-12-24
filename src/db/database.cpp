@@ -16,18 +16,24 @@ Database::Database() {
 }
 
 void Database::notify_blocked_clients(const std::string& key) {
-    if (blocking_keys.find(key) == blocking_keys.end()) return;
+    auto it = blocking_keys.find(key);
+    if (it == blocking_keys.end()) return;
 
-    auto& q = blocking_keys[key];
+    auto& q = it->second;
     while (!q.empty()) {
         auto weak_client = q.front();
         q.pop();
-        
+
         auto client = weak_client.lock();
         if (client) {
+            client->notified = true;
             client->cv.notify_one();
-            return;
-        } 
+            break;
+        }
+    }
+
+    if (q.empty()) {
+        blocking_keys.erase(it);
     }
 }
 

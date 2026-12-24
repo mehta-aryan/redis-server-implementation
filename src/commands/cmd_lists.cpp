@@ -5,6 +5,47 @@
 #include <iostream>
 #include <memory>
 #include <chrono>
+#include <cerrno>
+#include <poll.h>
+#include <sys/socket.h>
+
+namespace {
+
+bool is_client_connected(int fd) {
+    if (fd < 0) return false;
+
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+#ifdef POLLRDHUP
+    pfd.events |= POLLRDHUP;
+#endif
+    pfd.revents = 0;
+
+    int rc;
+    do {
+        rc = poll(&pfd, 1, 0);
+    } while (rc < 0 && errno == EINTR);
+
+    if (rc < 0) return false;
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+#ifdef POLLRDHUP
+    if (pfd.revents & POLLRDHUP) return false;
+#endif
+    if (pfd.revents & POLLIN) {
+        char buf;
+        ssize_t n;
+        do {
+            n = recv(fd, &buf, 1, MSG_PEEK | MSG_DONTWAIT);
+        } while (n < 0 && errno == EINTR);
+
+        if (n == 0) return false;
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    }
+    return true;
+}
+
+} // namespace
 
 std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, const std::vector<std::string>& args) {
     std::string command = to_upper(args[0]);
@@ -40,7 +81,11 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
                     list_size = RedisList::size(it->second);
                 }
             }
-            if (!wrong_type) db.notify_blocked_clients(key);
+            if (!wrong_type) {
+                for (size_t i = 2; i < args.size(); ++i) {
+                    db.notify_blocked_clients(key);
+                }
+            }
         }
 
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
@@ -69,7 +114,11 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
                     list_size = RedisList::size(it->second);
                 }
             }
-            if (!wrong_type) db.notify_blocked_clients(key);
+            if (!wrong_type) {
+                for (size_t i = 2; i < args.size(); ++i) {
+                    db.notify_blocked_clients(key);
+                }
+            }
         }
 
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
@@ -212,26 +261,47 @@ std::string ListCommands::handle(Database& db, std::shared_ptr<Client> client, c
                     std::chrono::duration<double>(timeout_sec));
 
             while (!should_return()) {
+                blocker->notified = false;
                 db.blocking_keys[key].push(blocker);
                 tx_lock.unlock(); // writers must be able to run while we wait
 
-                if (timeout_sec > 0.001) {
-                    if (!blocker->cv.wait_until(lock, deadline, should_return)) break;
+                if (timeout_sec > 0.0) {
+                    if (!blocker->cv.wait_until(lock, deadline, [&]() { return blocker->notified; })) {
+                        blocker.reset();
+                        break;
+                    }
                 } else {
-                    blocker->cv.wait(lock, should_return);
+                    blocker->cv.wait(lock, [&]() { return blocker->notified; });
                 }
 
                 // Take both locks again in order, then re-check
                 lock.unlock();
                 tx_lock.lock();
                 lock.lock();
+
+                if (!should_return()) {
+                    if (client && client->fd >= 0 && !is_client_connected(client->fd)) {
+                        return "";
+                    }
+                    if (timeout_sec > 0.0 && std::chrono::steady_clock::now() >= deadline) {
+                        break;
+                    }
+                }
             }
         }
 
         if (should_return()) {
+            if (client && client->fd >= 0 && !is_client_connected(client->fd)) {
+                db.notify_blocked_clients(key);
+                return in_transaction ? "*-1\r\n" : "";
+            }
             auto it = db.kv_store.find(key);
             std::string val = RedisList::pop_front(it->second);
-            if (it->second.list_val.empty()) db.kv_store.erase(it);
+            if (it->second.list_val.empty()) {
+                db.kv_store.erase(it);
+            } else {
+                db.notify_blocked_clients(key);
+            }
             db.key_versions[key]++;
             db.append_to_aof({"LPOP", key}); // logged as LPOP so a replay never blocks
             response = "*2\r\n$" + std::to_string(key.length()) + "\r\n" + key + "\r\n$" + std::to_string(val.length()) + "\r\n" + val + "\r\n";

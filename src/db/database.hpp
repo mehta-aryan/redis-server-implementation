@@ -15,6 +15,7 @@ class Client;
 struct BlockedClient {
     std::condition_variable cv;
     std::string key_waiting_on;
+    bool notified = false;
 };
 
 struct User {
