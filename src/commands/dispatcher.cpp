@@ -33,8 +33,10 @@ static void touch_written_key(Database& db, const std::string& command,
     if (response[0] == '-' && !partial_zadd) return;
 
     // Replies that mean nothing was modified
+    if (command == "SET" && response == "$-1\r\n") return;
     if (command == "LPOP" && (response == "$-1\r\n" || response == "*0\r\n")) return;
     if ((command == "ZREM" || command == "BITOP") && response == ":0\r\n") return;
+
 
     db.key_versions[command == "BITOP" ? args[2] : args[1]]++;
 }
@@ -45,6 +47,7 @@ static void log_write(Database& db, const std::string& command,
     // BLPOP does this itself, at the moment it pops
     if (write_commands.count(command) == 0 || command == "BLPOP") return;
     if (response.empty() || response[0] == '-') return;
+    if (command == "SET" && response == "$-1\r\n") return;
 
     db.append_to_aof(args);
 }
@@ -142,7 +145,9 @@ std::string Dispatcher::dispatch(Database& db, std::shared_ptr<Client> client, c
 
     std::string response = execute_command(db, client, args);
 
-    if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-') {
+    if (write_commands.count(command) > 0 && !response.empty() && response[0] != '-' &&
+        !(command == "SET" && response == "$-1\r\n")) {
+            
         std::string propagation_msg = "*" + std::to_string(args.size()) + "\r\n";
         for (const auto& arg : args) {
             propagation_msg += "$" + std::to_string(arg.length()) + "\r\n" + arg + "\r\n";
