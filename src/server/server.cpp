@@ -84,6 +84,7 @@ void Server::replay_aof() {
     if (!file) return;
 
     std::string data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
 
     // A client with no socket, used only to run the logged commands
     auto replay_client = std::make_shared<Client>(-1, this->db);
@@ -96,6 +97,12 @@ void Server::replay_aof() {
 
         if (!args.empty()) Dispatcher::execute_command(db, replay_client, args);
         pos += command_size;
+    }
+
+    if (pos < data.size()) {
+        if (truncate(db.aof_path.c_str(), static_cast<off_t>(pos)) != 0) {
+            std::cerr << "Failed to truncate corrupt AOF tail\n";
+        }
     }
 }
 
@@ -203,7 +210,7 @@ void Server::handle_replication_stream(int master_fd) {
                 if (buffer.empty() || buffer[0] != '*') break;
 
                 size_t line_end = buffer.find("\r\n");
-                if (line_end == std::string::npos) break;
+                if (line_end == std::string::npos) break; 
 
                 try {
                     std::string num_str = buffer.substr(1, line_end - 1);
@@ -218,7 +225,7 @@ void Server::handle_replication_stream(int master_fd) {
                     for (int i = 0; i < num_args; ++i) {
                         if (current_pos >= buffer.size()) { complete_command = false; break; }
                         if (buffer[current_pos] != '$') { complete_command = false; break; }
-
+                        
                         size_t len_end = buffer.find("\r\n", current_pos);
                         if (len_end == std::string::npos) { complete_command = false; break; }
 
@@ -232,27 +239,27 @@ void Server::handle_replication_stream(int master_fd) {
                         if (buffer.size() - arg_start < ulen + 2) { complete_command = false; break; }
 
                         args.push_back(buffer.substr(arg_start, ulen));
-                        current_pos = arg_start + ulen + 2;
+                        current_pos = arg_start + ulen + 2; 
                     }
 
                     if (complete_command) {
                         std::string response = Dispatcher::dispatch(db, master_client, args);
-
+                        
                         if (args.size() > 1 && to_upper(args[0]) == "REPLCONF" && to_upper(args[1]) == "GETACK") {
-                            send(master_fd, response.c_str(), response.length(), 0);
+                             send(master_fd, response.c_str(), response.length(), 0);
                         }
 
                         db.bytes_processed += current_pos;
+
                         buffer.erase(0, current_pos);
                     } else {
-                        break;
+                        break; 
                     }
                 } catch (...) {
-                    break;
+                    break; 
                 }
             }
         }
-
     }
     close(master_fd);
 }

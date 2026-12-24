@@ -28,9 +28,7 @@ static void touch_written_key(Database& db, const std::string& command,
     // BLPOP does this itself, at the moment it pops
     if (write_commands.count(command) == 0 || command == "BLPOP" || response.empty()) return;
 
-    // A bad score can stop ZADD after it has already added some members
-    bool partial_zadd = command == "ZADD" && response == "-ERR value is not a valid float\r\n";
-    if (response[0] == '-' && !partial_zadd) return;
+    if (response[0] == '-') return;
 
     // Replies that mean nothing was modified
     if (command == "SET" && response == "$-1\r\n") return;
@@ -47,6 +45,44 @@ static void log_write(Database& db, const std::string& command,
     if (write_commands.count(command) == 0 || command == "BLPOP") return;
     if (response.empty() || response[0] == '-') return;
     if (command == "SET" && response == "$-1\r\n") return;
+
+    if (command == "SET" && args.size() > 3) {
+        bool has_relative_ttl = false;
+        for (size_t i = 3; i < args.size(); ++i) {
+            std::string opt = to_upper(args[i]);
+            if (opt == "EX" || opt == "PX") {
+                has_relative_ttl = true;
+                break;
+            }
+        }
+        if (has_relative_ttl) {
+            long long expiry_at = 0;
+            {
+                std::lock_guard<std::mutex> lock(db.kv_mutex);
+                auto it = db.kv_store.find(args[1]);
+                if (it != db.kv_store.end()) {
+                    expiry_at = it->second.expiry_at;
+                }
+            }
+            if (expiry_at > 0) {
+                std::vector<std::string> rewritten = {"SET", args[1], args[2], "PXAT", std::to_string(expiry_at)};
+                db.append_to_aof(rewritten);
+                return;
+            }
+        }
+    }
+
+    if (command == "XADD" && args.size() >= 3 &&
+        (args[2] == "*" || args[2].find("-*") != std::string::npos)) {
+        size_t first_crlf = response.find("\r\n");
+        if (first_crlf != std::string::npos && response.size() >= first_crlf + 4) {
+            std::string resolved_id = response.substr(first_crlf + 2, response.size() - (first_crlf + 2) - 2);
+            std::vector<std::string> rewritten = args;
+            rewritten[2] = resolved_id;
+            db.append_to_aof(rewritten);
+            return;
+        }
+    }
 
     db.append_to_aof(args);
 }

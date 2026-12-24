@@ -5,7 +5,9 @@
 #include <iomanip>
 #include <sstream>
 #include <cstdio>
+#include <cmath>
 #include <optional>
+#include <utility>
 
 std::string format_score(double value) {
     char buffer[128];
@@ -21,11 +23,25 @@ std::string ZSetCommands::handle(Database& db, const std::vector<std::string>& a
         if (args.size() < 4 || (args.size() - 2) % 2 != 0) {
              return "-ERR wrong number of arguments for 'zadd' command\r\n";
         }
+
+        std::vector<std::pair<double, std::string>> entries;
+        entries.reserve((args.size() - 2) / 2);
+        for (size_t i = 2; i < args.size(); i += 2) {
+            try {
+                size_t used = 0;
+                double score = std::stod(args[i], &used);
+                if (used != args[i].size() || std::isnan(score)) {
+                    return "-ERR value is not a valid float\r\n";
+                }
+                entries.emplace_back(score, args[i + 1]);
+            } catch (...) {
+                return "-ERR value is not a valid float\r\n";
+            }
+        }
         
         std::string key = args[1];
         int added_count = 0;
         bool wrong_type = false;
-        bool error_parsing = false;
 
         {
             std::lock_guard<std::mutex> lock(db.kv_mutex);
@@ -46,19 +62,13 @@ std::string ZSetCommands::handle(Database& db, const std::vector<std::string>& a
             if (it->second.type != VAL_ZSET) {
                 wrong_type = true;
             } else {
-                for (size_t i = 2; i < args.size(); i += 2) {
-                    std::string score_str = args[i];
-                    std::string member = args[i+1];
-                    double score = 0;
-                    try { score = std::stod(score_str); } 
-                    catch (...) { error_parsing = true; break; }
+                for (const auto& [score, member] : entries) {
                     added_count += RedisZSet::add(it->second, score, member);
                 }
             }
         }
 
         if (wrong_type) response = "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
-        else if (error_parsing) response = "-ERR value is not a valid float\r\n";
         else response = ":" + std::to_string(added_count) + "\r\n";
     }
     else if (command == "ZRANK") {
