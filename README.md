@@ -1,31 +1,57 @@
-# Redis Server Engine (C++17)
+# Redis-Compatible Server in C++17
 
-A multithreaded, Redis-compatible server built on raw **POSIX sockets** with no Redis or networking libraries. It speaks RESP, so `redis-cli` connects to it directly.
+A multithreaded in-memory data store that speaks the Redis protocol (RESP), built from scratch on POSIX sockets and the C++ standard library. `redis-cli` connects to it directly.
 
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
 ![CMake](https://img.shields.io/badge/CMake-3.13%2B-064F8C?logo=cmake&logoColor=white)
+![Dependencies](https://img.shields.io/badge/third--party%20dependencies-none-success)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-The RESP parser, sorted sets, stream IDs, geohash encoding, SHA-256 and RDB reader are all implemented in this repository.
+**46 commands · AOF persistence · optimistic transactions · primary-replica replication · blocking operations**
 
-## Features
+## Highlights
 
-| Area | Commands |
-|---|---|
-| Server | `PING`, `ECHO`, `CONFIG GET` (`dir`, `dbfilename`), `INFO` |
-| Strings and keys | `SET` (with `PX`), `GET`, `INCR`, `TYPE`, `KEYS *` |
-| Lists | `RPUSH`, `LPUSH`, `LPOP`, `LLEN`, `LRANGE`, `BLPOP` |
-| Sorted sets | `ZADD`, `ZREM`, `ZRANGE`, `ZRANK`, `ZSCORE`, `ZCARD` |
-| Geospatial | `GEOADD`, `GEOPOS`, `GEODIST`, `GEOSEARCH` (`FROMLONLAT ... BYRADIUS`) |
-| Streams | `XADD` (explicit or auto IDs), `XRANGE`, `XREAD` (`BLOCK`, `$`) |
-| Transactions | `MULTI`, `EXEC`, `DISCARD` |
-| Pub/Sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` |
-| Replication | `REPLCONF`, `PSYNC`, `WAIT` |
-| Security | `AUTH`, `ACL WHOAMI`, `ACL GETUSER`, `ACL SETUSER` |
+- **Crash recovery:** an append-only file rewrites time-dependent and blocking commands so they replay safely, and truncates a damaged tail on startup.
+- **Transactions:** `MULTI`/`EXEC` with `WATCH` optimistic locking. No other client's write can land between the conflict check and the end of the transaction.
+- **Replication:** `PSYNC` handshake, write propagation to multiple replicas, and `WAIT` backed by offset acknowledgments.
+- **Blocking commands:** `BLPOP` and `XREAD BLOCK` sleep on condition variables instead of polling for data.
+- **Redis compatibility:** geohash scores are identical to Redis's, and `redis-server` can load the AOF this server writes (both checked against Redis 7.0).
+- **Built from first principles:** hand-written RESP parser, geohash encoding, SHA-256, and RDB reader.
+
+## Demo
+
+```text
+127.0.0.1:6379> SETBIT active:today 42 1
+(integer) 0
+127.0.0.1:6379> BITCOUNT active:today
+(integer) 1
+127.0.0.1:6379> ZADD leaderboard 250 bob 100 alice
+(integer) 2
+127.0.0.1:6379> ZRANGE leaderboard 0 -1
+1) "alice"
+2) "bob"
+127.0.0.1:6379> GEOADD cities 77.2090 28.6139 delhi 72.8777 19.0760 mumbai
+(integer) 2
+127.0.0.1:6379> GEODIST cities delhi mumbai km
+"1148.4188"
+```
+
+Optimistic locking across two clients:
+
+```text
+Client A                         Client B
+--------                         --------
+WATCH balance
+MULTI
+SET balance 0
+                                 SET balance 50
+EXEC
+(nil)   <- aborted: balance changed after WATCH
+```
 
 ## Quick start
 
-**Requirements:** a C++17 compiler, CMake 3.13+, a POSIX system (Linux, macOS or WSL), and `redis-cli` as a client.
+**Requirements:** a C++17 compiler, CMake 3.13+, a POSIX system (Linux, macOS or WSL), and `redis-cli`.
 
 ```bash
 git clone https://github.com/mehta-aryan/redis-server-implementation.git
@@ -35,128 +61,167 @@ cmake --build build
 ./build/redis
 ```
 
-| Option | Default | Description |
-|---|---|---|
-| `--port <n>` | `6379` | Listening port |
-| `--dir <path>` | `/tmp/redis-data` | Directory holding the RDB file |
-| `--dbfilename <name>` | `dump.rdb` | RDB file loaded at startup |
-| `--replicaof "<host> <port>"` | none | Run as a replica (one quoted argument) |
-
-## Usage
+Then, in another terminal:
 
 ```bash
 redis-cli -p 6379
-
-SET session abc PX 5000
-ZADD leaderboard 100 alice 250 bob
-ZRANGE leaderboard 0 -1
-GEOADD cities 77.2090 28.6139 delhi 72.8777 19.0760 mumbai
-GEODIST cities delhi mumbai km
-XADD events * type login
-BLPOP jobs 0          # blocks until another client runs: RPUSH jobs task1
 ```
 
-To require a password, run `ACL SETUSER default >secret`. New connections must then `AUTH secret`.
+| Option | Default | Description |
+|---|---|---|
+| `--port <n>` | `6379` | Listening port |
+| `--dir <path>` | Current directory | Data directory |
+| `--dbfilename <name>` | `dump.rdb` | RDB file loaded at startup when AOF is off |
+| `--appendonly <yes\|no>` | `no` | Enable AOF persistence |
+| `--appenddirname <name>` | `appendonlydir` | AOF directory inside `--dir` |
+| `--appendfilename <name>` | `appendonly.aof` | Base name of the AOF files |
+| `--appendfsync <mode>` | `everysec` | `always` syncs after every write; other values leave flushing to the OS |
+| `--replicaof "<host> <port>"` | None | Run as a replica |
+
+## Supported commands
+
+| Category | Commands |
+|---|---|
+| Server | `PING`, `ECHO`, `INFO` (replication fields), `CONFIG GET` |
+| Strings | `SET` (`EX`, `PX`, `PXAT`, `NX`), `GET`, `INCR`, `STRLEN` |
+| Bitmaps | `SETBIT`, `GETBIT`, `BITCOUNT` (byte ranges), `BITOP` (`AND`, `OR`) |
+| Keys | `TYPE`, `KEYS *` |
+| Lists | `LPUSH`, `RPUSH`, `LPOP` (with count), `LLEN`, `LRANGE`, `BLPOP` (single key) |
+| Sorted sets | `ZADD`, `ZREM`, `ZRANGE`, `ZRANK`, `ZSCORE`, `ZCARD` |
+| Geospatial | `GEOADD`, `GEOPOS`, `GEODIST`, `GEOSEARCH` (`FROMLONLAT ... BYRADIUS`) |
+| Streams | `XADD` (explicit, partial and auto IDs), `XRANGE`, `XREAD` (multiple streams, `BLOCK`, `$`) |
+| Transactions | `MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH` |
+| Pub/Sub | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` |
+| Replication | `REPLCONF`, `PSYNC`, `WAIT` |
+| Authentication | `AUTH`, `ACL WHOAMI`, `ACL GETUSER`, `ACL SETUSER` (password rules) |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    C["Clients"] -->|TCP| A["Accept loop"]
-    A --> T["One thread per client"]
-    T --> P["Streaming RESP parser"]
+    C["Clients"] -->|"RESP over TCP"| P["Thread per client<br/>RESP parser"]
     P --> D["Dispatcher<br/>auth, subscribe mode, MULTI"]
-    D --> H["Command handlers"]
-    H --> DB[("Shared database")]
-    D -->|successful writes| R["Replicas"]
+    D --> H["Command handler"]
+    H <--> DB[("In-memory<br/>keyspace")]
+    H -->|"successful write"| V["Update WATCH<br/>versions"]
+    V --> A["Append to AOF"]
+    A --> R["Propagate to<br/>replicas"]
 ```
 
-- **Parsing:** bytes are accumulated per connection and only complete RESP arrays are consumed, which handles commands split across packets and pipelined requests.
-- **Dispatch:** one entry point enforces authentication and subscriber mode, queues commands during `MULTI`, and forwards successful writes to replicas.
-- **Lifetime:** each connection is a `shared_ptr<Client>` owned by its thread. The replica list and blocked-client queues hold `weak_ptr`s, so they never keep a dead connection alive.
+The parser consumes only complete commands, so requests split across TCP packets and pipelined requests are both handled. With AOF enabled, a write is logged before its reply is sent.
+
+```text
+src/
+├── commands/    # Dispatcher and one handler per command family
+├── db/          # Shared state, value types, AOF writer, RDB loader
+├── protocol/    # RESP parser
+├── server/      # Accept loop, client loop, AOF replay, replica link
+├── utils/       # Geohash, SHA-256, helpers
+└── main.cpp     # Argument parsing and startup
+```
+
+## Engineering details
+
+### Transactions and optimistic locking
+
+- Every write bumps a per-key version. `WATCH` records that version and whether the key exists, so `EXEC` also detects a watched key that expired.
+- `EXEC` holds the transaction mutex across the conflict check and all queued commands.
+- Inside a transaction, `BLPOP` and `XREAD` never block, so one client cannot stall all writers.
+
+### Persistence
+
+The AOF uses Redis 7's multi-part layout (a manifest plus an incremental file). Commands whose replay could differ from the original execution are rewritten:
+
+| Client sends | AOF stores | Reason |
+|---|---|---|
+| `SET k v EX 60` | `SET k v PXAT <timestamp>` | The TTL must not restart on recovery |
+| `XADD s * f v` | `XADD s <generated-id> f v` | Stream IDs must be preserved |
+| `BLPOP q 0` | `LPOP q` | Replay must never block |
+
+On startup, the log is replayed through the normal command pipeline. The first incomplete or malformed record, and everything after it, is truncated.
+
+```bash
+./build/redis --dir ./data --appendonly yes --appendfsync always
+redis-cli SET user alice
+# Stop the server, then start it again with the same options
+redis-cli GET user    # "alice"
+```
+
+With AOF off, the server can load string keys and their expiry times from an RDB file.
+
+### Replication
+
+```mermaid
+sequenceDiagram
+    participant R as Replica
+    participant P as Primary
+    R->>P: PING
+    R->>P: REPLCONF listening-port, capa
+    R->>P: PSYNC ? -1
+    P->>R: FULLRESYNC and empty RDB
+    P->>R: Stream of write commands
+    P->>R: REPLCONF GETACK *
+    R->>P: REPLCONF ACK offset
+```
+
+Propagation is asynchronous. `WAIT <numreplicas> <timeout-ms>` requests acknowledgments and blocks until enough replicas reach the target offset or the timeout expires.
+
+```bash
+./build/redis --port 6379
+./build/redis --port 6380 --replicaof "localhost 6379"    # second terminal
+
+redis-cli -p 6379 SET x 100
+redis-cli -p 6379 WAIT 1 1000    # (integer) 1
+redis-cli -p 6380 GET x          # "100"
+```
 
 ### Concurrency
 
-Shared state is split across four mutexes:
-
 | Mutex | Protects |
 |---|---|
-| `kv_mutex` | Keyspace (all value types) and blocked-client queues |
+| `tx_mutex` | Write ordering, `WATCH` versions, transaction execution |
+| `kv_mutex` | Keyspace and blocked-client queues |
 | `pubsub_mutex` | Channel subscriptions |
 | `acl_mutex` | Users and password hashes |
 | `replication_mutex` | Replica list and acknowledged offsets |
 
-`BLPOP` and `XREAD BLOCK` sleep on a per-request `condition_variable` that releases `kv_mutex` while waiting. `WAIT` sleeps on a condition variable signaled by each replica `ACK`.
+- **Lock order:** `tx_mutex` before `kv_mutex`. Writes take both; reads need only `kv_mutex`.
+- **Blocking:** each waiting request has its own `condition_variable` and releases its locks while asleep. `BLPOP` checks that its socket is still open before popping, so a disconnected client does not consume an element.
+- **Lifetimes:** connections are `shared_ptr<Client>` objects. The replica list and blocked-client queues hold `weak_ptr`s, so they never keep a finished connection alive.
 
 ### Data structures
 
 | Type | Representation | Key costs |
 |---|---|---|
 | Keyspace | `std::unordered_map` | O(1) average lookup |
-| List | `std::deque` | O(1) push and pop |
-| Sorted set | Hash map plus `std::set` of (score, member) | `ZADD` O(log N), `ZSCORE` O(1), `ZRANK` O(N) |
-| Stream | `std::vector` of entries | O(1) amortized append, O(N) range reads |
-| Geo | Sorted set scored by 52-bit geohash | `GEOSEARCH` O(N) with haversine filtering |
+| String / bitmap | `std::string` | O(1) `GETBIT`, amortized O(1) `SETBIT` |
+| List | `std::deque` | O(1) push and pop at either end |
+| Sorted set | `std::unordered_map` + `std::set` | O(log N) `ZADD`, O(1) average `ZSCORE`, O(N) `ZRANK` |
+| Stream | `std::vector` | Amortized O(1) append, O(N) range read |
+| Geospatial | Sorted set scored by 52-bit geohash | O(N) `GEOSEARCH` with haversine filtering |
 
-## Replication
+## Scope and known limitations
 
-```mermaid
-sequenceDiagram
-    participant R as Replica
-    participant M as Master
-    R->>M: PING, REPLCONF, PSYNC ? -1
-    M->>R: FULLRESYNC and empty RDB
-    M->>R: Propagated write commands
-    M->>R: REPLCONF GETACK *
-    R->>M: REPLCONF ACK offset
-```
+This is a learning-focused implementation, not a production replacement for Redis.
 
-Propagation is asynchronous: the master does not wait for replicas before replying. `WAIT <numreplicas> <timeout-ms>` requests acknowledgments and blocks until enough replicas report the target offset or the timeout expires.
-
-```bash
-./build/redis --port 6379
-./build/redis --port 6380 --replicaof "localhost 6379"
-
-redis-cli -p 6379 SET x 100
-redis-cli -p 6380 GET x
-redis-cli -p 6379 WAIT 1 1000
-```
-
-## Project layout
-
-```text
-src/
-├── commands/    # Dispatcher and one handler per command family
-├── db/          # Shared state, value types, RDB loader
-├── protocol/    # RESP parser
-├── server/      # Accept loop, client loop, replica link
-├── utils/       # Geohash, SHA-256, helpers
-└── main.cpp     # Argument parsing and startup
-```
-
-## Testing
-
-The repository has no automated test suite. Behavior can be checked manually with `redis-cli` using the usage and replication examples above.
-
-## Limitations
+**Persistence**
+- No AOF rewrite or compaction. Transaction boundaries are not logged, so a crash during `EXEC` can leave a partial transaction.
+- A key modified by `INCR` or `SETBIT` that expires before AOF replay can reappear without its TTL.
+- RDB loading supports only strings. Other value types or compressed strings can corrupt the load or stop startup.
 
 **Replication**
-
-- Replicas receive only writes made after they connect.
-- Propagation is not serialized with execution, so concurrent writes can arrive out of order.
-- Commands are forwarded verbatim: `XADD *` can produce different IDs on a replica, and `BLPOP` can stall the replication stream.
-- Writes inside `EXEC` are not propagated, and replicas do not reject client writes.
-- `GETACK` bytes are not added to the master offset, so `WAIT` can over-count after repeated calls.
+- Full sync sends an empty RDB, so replicas receive only writes made after they connect.
+- Commands are forwarded as received: generated stream IDs can differ, relative TTLs restart on arrival, and `BLPOP` can stall the replication stream.
+- Replicas accept client writes and cannot authenticate to a password-protected primary.
+- `WAIT` can over-report acknowledgments after repeated calls.
 
 **Server**
-
-- `SIGPIPE` is not handled and `send()` results are not checked; writing to a disconnected peer can terminate the server.
-- `EXEC` is not isolated from other clients.
-- A write wakes at most one blocked client per key.
-- One keyspace mutex and one thread per client limit scalability.
-- RDB loading supports uncompressed or integer-encoded strings only.
-- Expiry is lazy, and `DEL` and `EXPIRE` are not implemented.
-- No TLS; passwords use unsalted SHA-256, and any authenticated user can change ACLs.
+- One thread per client and a serialized write path limit scalability.
+- Other clients can read intermediate state while a transaction executes.
+- One `XADD` wakes only one client blocked on that stream.
+- Expiry is lazy; `DEL`, `EXPIRE` and `TTL` are not implemented.
+- Only RESP array requests are accepted, with no request size limits.
+- No TLS or per-command permissions. Passwords use unsalted SHA-256, users are not persisted, and any authenticated user can modify them.
 
 ## License
 
